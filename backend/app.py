@@ -18,26 +18,22 @@ from werkzeug.utils import secure_filename
 
 from kolamnetv2 import KolamNetV2
 
-# ---------------------------------------------------------------------------
 # Configuration
-# ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 UPLOAD_DIR = BASE_DIR / "uploads"
-BUFFER_DIR = BASE_DIR / "buffer_images"
+BUFFER_DIR = BASE_DIR / "backend" / "buffer"
 SEED_IMAGES_DIR = BASE_DIR / "frontend" / "public" / "my-images"
 DB_PATH = BASE_DIR / "backend" / "kolam_buffer.db"
 
 DEFAULT_PROMPT = os.environ.get(
     "KOLAM_DEFAULT_PROMPT",
-    "Kolam pattern with traditional Indian rangoli design, colorful, no black background",
+    "Kolam pattern with traditional Indian kolam design, colorful, no black background",
 )
 BUFFER_TARGET_READY = int(os.environ.get("BUFFER_TARGET_READY", "30"))
 WORKER_SLEEP_SECONDS = float(os.environ.get("WORKER_SLEEP_SECONDS", "1.0"))
 
-# ---------------------------------------------------------------------------
 # Flask App
-# ---------------------------------------------------------------------------
 app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="")
 CORS(app)
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_DIR)
@@ -46,18 +42,14 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 os.makedirs(BUFFER_DIR, exist_ok=True)
 
-# ---------------------------------------------------------------------------
 # SQLite storage + worker state
-# ---------------------------------------------------------------------------
 _db_lock = threading.Lock()
 _db_conn: sqlite3.Connection | None = None
 _worker_thread: threading.Thread | None = None
 _worker_started = False
 
 
-# ---------------------------------------------------------------------------
 # Stable Diffusion pipeline (lazy-loaded, heavy model)
-# ---------------------------------------------------------------------------
 _sd_pipe = None
 
 
