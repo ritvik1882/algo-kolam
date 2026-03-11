@@ -1,0 +1,5 @@
+{
+  "name": "AlgoKolam",
+  "description": "An interactive web application that blends the traditional art of Kolam with generative algorithms, allowing users to create, customize, and download unique geometric patterns.",
+  "requestFramePermissions": []
+}

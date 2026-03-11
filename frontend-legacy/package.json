@@ -1,0 +1,22 @@
+{
+  "name": "kolam",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^7.3.1"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.1.13",
+    "domready": "^1.0.8",
+    "eventemitter3": "^4.0.7",
+    "gsap": "^3.13.0",
+    "lil-gui": "^0.19.1",
+    "three": "^0.180.0"
+  }
+}
