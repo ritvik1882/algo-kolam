@@ -49,6 +49,8 @@ export default class Particles {
 
 	initPoints(discard: boolean) {
 		this.numPoints = this.width * this.height;
+		const maxParticles = 100000;
+		const sampleStride = Math.max(1, Math.ceil(this.numPoints / maxParticles));
 		let numVisible = this.numPoints;
 		let threshold = 30;
 		let originalColors: Float32Array | undefined;
@@ -64,9 +66,11 @@ export default class Particles {
 			ctx.drawImage(img, 0, 0, this.width, this.height * -1);
 			const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 			originalColors = Float32Array.from(imgData.data);
-			for (let i = 0; i < this.numPoints; i++) {
+			for (let i = 0; i < this.numPoints; i += sampleStride) {
 				if (originalColors[i * 4 + 0] > threshold) numVisible++;
 			}
+		} else {
+			numVisible = Math.ceil(this.numPoints / sampleStride);
 		}
 
 		const uniforms = {
@@ -105,11 +109,11 @@ export default class Particles {
 
 		geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 2, 1, 2, 3, 1]), 1));
 
-		const indices = new Uint16Array(numVisible);
+		const indices = new Float32Array(numVisible);
 		const offsets = new Float32Array(numVisible * 3);
 		const angles = new Float32Array(numVisible);
 
-		for (let i = 0, j = 0; i < this.numPoints; i++) {
+		for (let i = 0, j = 0; i < this.numPoints; i += sampleStride) {
 			if (discard && originalColors && originalColors[i * 4 + 0] <= threshold) continue;
 			offsets[j * 3 + 0] = i % this.width;
 			offsets[j * 3 + 1] = Math.floor(i / this.width);

@@ -7,10 +7,12 @@ export class MotionCanvasApp {
 	webgl?: WebGLView;
 	gui?: GUI;
 	private raf?: number;
+	private readonly handleResize: () => void;
 
 	constructor(container: HTMLElement, guiContainer: HTMLElement) {
 		this.container = container;
 		this.guiContainer = guiContainer;
+		this.handleResize = this.resize.bind(this);
 	}
 
 	init() {
@@ -25,7 +27,7 @@ export class MotionCanvasApp {
 		if (this.raf) {
 			cancelAnimationFrame(this.raf);
 		}
-		window.removeEventListener('resize', this.resize.bind(this));
+		window.removeEventListener('resize', this.handleResize);
 		this.webgl?.destroy();
 		this.gui?.destroy();
 		while (this.container.firstChild) {
@@ -43,7 +45,7 @@ export class MotionCanvasApp {
 	}
 
 	addListeners() {
-		window.addEventListener('resize', this.resize.bind(this));
+		window.addEventListener('resize', this.handleResize);
 	}
 
 	animate = () => {

@@ -10,7 +10,6 @@ pillow
 flask
 diffusers
 transformers
-supabase
 flask-cors
 pandas
 accelerate

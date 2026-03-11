@@ -40,11 +40,9 @@ export default class TouchTexture {
 
 	update() {
 		this.clear();
-		this.trail.forEach((point, i) => {
+		this.trail = this.trail.filter((point) => {
 			point.age++;
-			if (point.age > this.maxAge) {
-				this.trail.splice(i, 1);
-			}
+			return point.age <= this.maxAge;
 		});
 		this.trail.forEach(point => {
 			this.drawTouch(point);

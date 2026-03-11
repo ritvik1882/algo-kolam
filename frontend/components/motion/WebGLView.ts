@@ -35,19 +35,39 @@ export default class WebGLView {
         this.loadInitialKolam();
 	}
 
+	async fetchNextFromBuffer() {
+		const controller = new AbortController();
+		const timeout = setTimeout(() => controller.abort(), 5000);
+		try {
+			const response = await fetch('/api/kolam/next', { signal: controller.signal });
+			if (!response.ok) {
+				return null;
+			}
+			const data = await response.json();
+			return typeof data?.image_data === 'string' ? data.image_data : null;
+		} finally {
+			clearTimeout(timeout);
+		}
+	}
+
+	async requestBufferRefill() {
+		try {
+			await fetch('/api/generate', { method: 'POST' });
+		} catch {
+			// noop: local fallback will still work
+		}
+	}
+
     async loadInitialKolam() {
         if (this.isLoading) return;
         this.isLoading = true;
         try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 5000);
-            const response = await fetch('/api/kolam/next', { signal: controller.signal });
-            clearTimeout(timeout);
-            if (!response.ok) {
-                throw new Error('Backend returned error');
-            }
-            const data = await response.json();
-            this.goto(data.image_data);
+			const imageUrl = await this.fetchNextFromBuffer();
+			if (!imageUrl) {
+				await this.requestBufferRefill();
+				throw new Error('Buffer warming');
+			}
+			this.goto(imageUrl);
         } catch (error) {
             console.warn('Backend unavailable, using local images');
             this.gotoLocalFallback();
@@ -118,15 +138,12 @@ export default class WebGLView {
         if (this.isLoading) return;
         this.isLoading = true;
 		try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 5000);
-            const response = await fetch('/api/generate', { method: 'POST', signal: controller.signal });
-            clearTimeout(timeout);
-            if (!response.ok) {
-                throw new Error('Failed to generate new kolam');
-            }
-            const data = await response.json();
-            this.goto(data.image_data);
+			const imageUrl = await this.fetchNextFromBuffer();
+			if (!imageUrl) {
+				await this.requestBufferRefill();
+				throw new Error('No ready image in local buffer');
+			}
+			this.goto(imageUrl);
         } catch (error) {
             console.warn('Backend unavailable, cycling local images');
 			this.gotoLocalFallback();
