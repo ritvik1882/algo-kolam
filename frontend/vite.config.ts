@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
             target: 'http://localhost:5000',
             changeOrigin: true,
           },
-          '/buffer-images': {
+          '/images-generated': {
             target: 'http://localhost:5000',
             changeOrigin: true,
           },

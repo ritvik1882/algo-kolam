@@ -22,8 +22,8 @@ from kolamnetv2 import KolamNetV2
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 UPLOAD_DIR = BASE_DIR / "uploads"
-BUFFER_DIR = BASE_DIR / "backend" / "buffer"
-SEED_IMAGES_DIR = BASE_DIR / "frontend" / "public" / "my-images"
+GENERATED_DIR = BASE_DIR / "backend" / "images_generated"
+FALLBACK_DIR = BASE_DIR / "frontend" / "public" / "images_fallback"
 DB_PATH = BASE_DIR / "backend" / "kolam_buffer.db"
 
 DEFAULT_PROMPT = os.environ.get(
@@ -40,7 +40,7 @@ app.config["UPLOAD_FOLDER"] = str(UPLOAD_DIR)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
 
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
-os.makedirs(BUFFER_DIR, exist_ok=True)
+os.makedirs(GENERATED_DIR, exist_ok=True)
 
 # SQLite storage + worker state
 _db_lock = threading.Lock()
@@ -155,6 +155,7 @@ def init_db() -> None:
                 image_hash TEXT,
                 prompt TEXT,
                 seed INTEGER,
+                source TEXT NOT NULL DEFAULT 'generated',
                 status TEXT NOT NULL DEFAULT 'pending',
                 served_count INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -170,6 +171,13 @@ def init_db() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_kolam_hash_status ON kolam_images(image_hash, status)"
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_kolam_source_status ON kolam_images(source, status, served_count)"
+        )
+        # Migrate existing DBs that lack the `source` column
+        cols = [row[1] for row in conn.execute("PRAGMA table_info(kolam_images)").fetchall()]
+        if "source" not in cols:
+            conn.execute("ALTER TABLE kolam_images ADD COLUMN source TEXT NOT NULL DEFAULT 'generated'")
         conn.commit()
 
 
@@ -181,33 +189,29 @@ def compute_image_hash(file_path: Path) -> str:
     return hasher.hexdigest()
 
 
-def seed_buffer_from_static_images() -> int:
-    if not SEED_IMAGES_DIR.exists():
+def register_fallback_images() -> int:
+    """Scan fallback folder and register images in DB (source='fallback').
+    Files stay in images_fallback; no copy needed."""
+    if not FALLBACK_DIR.exists():
         return 0
 
     inserted = 0
-    for source in SEED_IMAGES_DIR.glob("*.png"):
-        target_name = f"seed_{source.name}"
-        target_path = BUFFER_DIR / target_name
-        if not target_path.exists():
-            shutil.copy2(source, target_path)
-
-        image_hash = compute_image_hash(target_path)
+    for img_path in FALLBACK_DIR.glob("*.png"):
+        image_hash = compute_image_hash(img_path)
         conn = get_db()
         with _db_lock:
-            duplicate = conn.execute(
-                "SELECT id FROM kolam_images WHERE image_hash = ? AND status = 'ready'",
-                (image_hash,),
+            existing = conn.execute(
+                "SELECT id FROM kolam_images WHERE file_name = ?",
+                (img_path.name,),
             ).fetchone()
-            if duplicate:
+            if existing:
                 continue
-
             conn.execute(
                 """
-                INSERT INTO kolam_images(file_name, image_hash, prompt, seed, status, served_count, priority)
-                VALUES (?, ?, ?, ?, 'ready', 0, 0)
+                INSERT INTO kolam_images(file_name, image_hash, prompt, seed, source, status, served_count, priority)
+                VALUES (?, ?, ?, ?, 'fallback', 'ready', 0, 0)
                 """,
-                (target_name, image_hash, "seed image", None),
+                (img_path.name, image_hash, "fallback image", None),
             )
             conn.commit()
             inserted += 1
@@ -215,10 +219,11 @@ def seed_buffer_from_static_images() -> int:
     return inserted
 
 
-def reconcile_buffer_dir() -> int:
+def reconcile_generated_dir() -> int:
+    """Scan images_generated folder and register any untracked files."""
     conn = get_db()
     inserted = 0
-    for file_path in BUFFER_DIR.glob("*.png"):
+    for file_path in GENERATED_DIR.glob("*.png"):
         image_hash = compute_image_hash(file_path)
         with _db_lock:
             existing = conn.execute(
@@ -235,8 +240,8 @@ def reconcile_buffer_dir() -> int:
                 continue
             conn.execute(
                 """
-                INSERT INTO kolam_images(file_name, image_hash, prompt, seed, status, served_count, priority)
-                VALUES (?, ?, ?, ?, 'ready', 0, 0)
+                INSERT INTO kolam_images(file_name, image_hash, prompt, seed, source, status, served_count, priority)
+                VALUES (?, ?, ?, ?, 'generated', 'ready', 0, 0)
                 """,
                 (file_path.name, image_hash, "reconciled image", None),
             )
@@ -391,8 +396,8 @@ def process_generation_job(job: dict[str, Any]) -> None:
     job_id = int(job["id"])
     seed = int(job["seed"]) if job["seed"] is not None else random.randint(0, 10000)
     prompt = job["prompt"] or DEFAULT_PROMPT
-    file_name = f"kolam_local_{job_id}_{seed}.png"
-    file_path = BUFFER_DIR / file_name
+    file_name = f"kolam_gen_{job_id}_{seed}.png"
+    file_path = GENERATED_DIR / file_name
 
     try:
         image = generate_kolam_image(prompt=prompt, seed=seed)
@@ -446,8 +451,8 @@ def ensure_worker_started() -> None:
 
 
 init_db()
-seed_buffer_from_static_images()
-reconcile_buffer_dir()
+register_fallback_images()
+reconcile_generated_dir()
 
 
 # ===================================================================
@@ -499,13 +504,13 @@ def get_buffer_status():
 
 @app.route("/api/sync_storage", methods=["POST"])
 def sync_storage():
-    seeded = seed_buffer_from_static_images()
-    reconciled = reconcile_buffer_dir()
+    fallback = register_fallback_images()
+    generated = reconcile_generated_dir()
     return jsonify(
         {
-            "message": "Local buffer sync complete",
-            "seeded": seeded,
-            "reconciled": reconciled,
+            "message": "Local sync complete",
+            "fallback_registered": fallback,
+            "generated_reconciled": generated,
         }
     )
 
@@ -514,30 +519,54 @@ def sync_storage():
 def get_next_kolam():
     ensure_worker_started()
     conn = get_db()
+
+    # Step 1: Try generated images first (least-served, then newest)
     with _db_lock:
-        rows = conn.execute(
+        generated_rows = conn.execute(
             """
-            SELECT id, file_name, served_count
+            SELECT id, file_name, served_count, source
             FROM kolam_images
-            WHERE status = 'ready'
+            WHERE status = 'ready' AND source = 'generated'
             ORDER BY served_count ASC, id DESC
             LIMIT 20
             """
         ).fetchall()
 
-    if not rows:
+    # Step 2: Fall back to fallback images only if no generated available
+    if not generated_rows:
+        with _db_lock:
+            generated_rows = conn.execute(
+                """
+                SELECT id, file_name, served_count, source
+                FROM kolam_images
+                WHERE status = 'ready' AND source = 'fallback'
+                ORDER BY served_count ASC, id DESC
+                LIMIT 20
+                """
+            ).fetchall()
+
+    if not generated_rows:
         return (
             jsonify(
                 {
-                    "error": "Buffer is warming up. Try again shortly.",
+                    "error": "No images available. Try again shortly.",
                     "state": "warming",
                 }
             ),
             503,
         )
 
-    candidate = random.choice(rows)
-    image_path = BUFFER_DIR / candidate["file_name"]
+    # Pick the least-served candidate to avoid repeats
+    min_served = generated_rows[0]["served_count"]
+    least_served = [r for r in generated_rows if r["served_count"] == min_served]
+    candidate = random.choice(least_served)
+
+    source_type = candidate["source"]
+    if source_type == "generated":
+        image_path = GENERATED_DIR / candidate["file_name"]
+    else:
+        image_path = FALLBACK_DIR / candidate["file_name"]
+
     if not image_path.exists():
         _mark_job_failed(int(candidate["id"]), "image file missing")
         return jsonify({"error": "Image file missing, retry"}), 503
@@ -554,18 +583,23 @@ def get_next_kolam():
         )
         conn.commit()
 
+    if source_type == "generated":
+        url = f"/images-generated/{candidate['file_name']}"
+    else:
+        url = f"/images_fallback/{candidate['file_name']}"
+
     return jsonify(
         {
             "id": candidate["id"],
-            "image_data": f"/buffer-images/{candidate['file_name']}",
-            "source": "local-buffer",
+            "image_data": url,
+            "source": source_type,
         }
     )
 
 
-@app.route("/buffer-images/<path:filename>", methods=["GET"])
-def serve_buffer_image(filename):
-    return send_from_directory(str(BUFFER_DIR), filename)
+@app.route("/images-generated/<path:filename>", methods=["GET"])
+def serve_generated_image(filename):
+    return send_from_directory(str(GENERATED_DIR), filename)
 
 
 # ===================================================================

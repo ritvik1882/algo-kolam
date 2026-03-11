@@ -12,4 +12,4 @@ const imageNames = [
   'kolam_11.png',
 ];
 
-export const generatedKolamImages = imageNames.map(name => `/my-images/${name}`);
+export const generatedKolamImages = imageNames.map(name => `/images_fallback/${name}`);
